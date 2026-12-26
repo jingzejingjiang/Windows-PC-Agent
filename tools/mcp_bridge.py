@@ -228,7 +228,7 @@ async def _refresh_tools_cache(mtime: float) -> list[MCPTool]:
     global _refresh_task, _cache_mtime, _cache_ts, _cached_tools
 
     # Phase 0: Default to disabled for security (fail-closed)
-    servers = [s for s in load_servers() if s.get("enabled", False)]
+    servers = [s for s in await asyncio.to_thread(load_servers) if s.get("enabled", False)]
     if not servers:
         _cache_mtime = mtime
         _cache_ts = time.time()
@@ -242,7 +242,7 @@ async def _refresh_tools_cache(mtime: float) -> list[MCPTool]:
     gathered: list[MCPTool] = []
     for srv, res in zip(servers, results):
         if isinstance(res, BaseException):
-            security.audit_log("mcp_bridge_error", f"server={srv.get('id')} err={str(res)[:140]}")
+            await asyncio.to_thread(security.audit_log, "mcp_bridge_error", f"server={srv.get('id')} err={str(res)[:140]}")
         else:
             gathered.extend(res)
 
@@ -262,7 +262,10 @@ async def list_external_tools(*, force_refresh: bool = False) -> list[MCPTool]:
     """
     global _refresh_task
 
-    mtime = MCP_SERVERS_FILE.stat().st_mtime if MCP_SERVERS_FILE.exists() else 0.0
+    try:
+        mtime = (await asyncio.to_thread(MCP_SERVERS_FILE.stat)).st_mtime
+    except FileNotFoundError:
+        mtime = 0.0
     now = time.time()
     fresh = mtime == _cache_mtime and (now - _cache_ts) < _CACHE_TTL_SEC
     if fresh and not force_refresh:
@@ -293,12 +296,12 @@ def parse_external_tool_name(name: str) -> tuple[str, str] | None:
     return None
 
 
-async def call_external_tool(prefixed_name: str, arguments: dict[str, Any], timeout: float = 60.0):
+def _prepare_call(prefixed_name: str, arguments: dict[str, Any]):
     parsed = parse_external_tool_name(prefixed_name)
     if not parsed:
         raise ValueError(f"External MCP server for tool '{prefixed_name}' not found or disabled.")
     sid, real_name = parsed
-    srv = next((s for s in load_servers() if s.get("id") == sid and s.get("enabled", True)), None)
+    srv = next((s for s in load_servers() if s.get("id") == sid and s.get("enabled", False)), None)
     if not srv:
         raise ValueError(f"External MCP server '{sid}' is not enabled.")
 
@@ -309,6 +312,12 @@ async def call_external_tool(prefixed_name: str, arguments: dict[str, Any], time
 
     security.audit_log("external_mcp_call", f"server={sid} tool={real_name}")
 
+    return srv, real_name
+
+
+async def call_external_tool(prefixed_name: str, arguments: dict[str, Any], timeout: float = 60.0):
+    srv, real_name = await asyncio.to_thread(_prepare_call, prefixed_name, arguments)
+
     async def _do():
         async with _open_session(srv) as session:
             res = await session.call_tool(real_name, arguments or {})
@@ -316,7 +325,7 @@ async def call_external_tool(prefixed_name: str, arguments: dict[str, Any], time
             if hasattr(res, "content"):
                 for item in res.content:
                     if hasattr(item, "text") and item.text:
-                        item.text = security.sanitize_output(item.text)
+                        item.text = await asyncio.to_thread(security.sanitize_output, item.text)
             return res.content
 
     return await asyncio.wait_for(_do(), timeout=timeout)

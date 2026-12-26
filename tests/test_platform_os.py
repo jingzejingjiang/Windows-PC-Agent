@@ -54,6 +54,9 @@ def main() -> int:
     # 3. default_shell & build_shell_argv
     sh_name = pos.default_shell()
     check("default_shell valid", sh_name in ("powershell", "bash", "sh"), sh_name)
+    if pos.IS_WINDOWS:
+        cmd, _ = pos.build_shell_argv("echo sample", "cmd")
+        check("cmd skips user AutoRun scripts", cmd == ["cmd.exe", "/d", "/c", "echo sample"])
     argv, norm_sh = pos.build_shell_argv("echo hello_platform_os", sh_name)
     proc = subprocess.run(argv, capture_output=True, text=True, timeout=10, **pos.subprocess_popen_kwargs(no_window=True))
     check(

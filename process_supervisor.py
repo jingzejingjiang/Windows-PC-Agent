@@ -339,13 +339,18 @@ class _ManagedJob:
             stdout_raw = "".join(self.stdout_buf)
             stderr_raw = "".join(self.stderr_buf)
             combined_raw = "".join(self.combined_buf)
-            return {
-                **self._meta_dict_unlocked(),
-                "elapsed": elapsed,
-                "stdout": security.sanitize_output(stdout_raw),
-                "stderr": security.sanitize_output(stderr_raw),
-                "output_tail": security.sanitize_output(combined_raw),
-            }
+            meta = self._meta_dict_unlocked()
+        # Sanitization may read protected files. Do not block the subprocess
+        # reader or waiters on the job lock during those reads.
+        stdout = security.sanitize_output(stdout_raw)
+        stderr = security.sanitize_output(stderr_raw)
+        if combined_raw == stdout_raw:
+            tail = stdout
+        elif combined_raw == stderr_raw:
+            tail = stderr
+        else:
+            tail = security.sanitize_output(combined_raw)
+        return {**meta, "elapsed": elapsed, "stdout": stdout, "stderr": stderr, "output_tail": tail}
 
     def notify_done(self) -> None:
         self.done_event.set()
@@ -381,7 +386,9 @@ class ProcessSupervisor:
         self.grace_seconds = max(0.2, float(grace_seconds))
 
         self._lock = threading.RLock()
-        self._meta_io_lock = threading.Lock()
+        # Never acquire the disk lock while holding the in-memory job map.
+        # The HTTP loop needs the map even when Windows stalls an atomic rename.
+        self._meta_io_lock = threading.RLock()
         self._jobs: dict[str, _ManagedJob] = {}
         self._completed: deque[str] = deque()
 
@@ -458,31 +465,32 @@ class ProcessSupervisor:
         security._write_json_atomic(self.jobs_file, trimmed)
 
     def _upsert_job_meta(self, meta: dict[str, Any]) -> None:
-        with self._lock:
-            with self._meta_io_lock:
-                items = self._load_jobs_unlocked()
-                jid = meta["id"]
-                replaced = False
-                for idx, existing in enumerate(items):
-                    if existing.get("id") == jid:
-                        items[idx] = {**existing, **meta}
-                        replaced = True
-                        break
-                if not replaced:
-                    items.append(meta)
-                self._save_jobs_unlocked(items)
+        with self._meta_io_lock:
+            items = self._load_jobs_unlocked()
+            jid = meta["id"]
+            replaced = False
+            for idx, existing in enumerate(items):
+                if existing.get("id") == jid:
+                    items[idx] = {**existing, **meta}
+                    replaced = True
+                    break
+            if not replaced:
+                items.append(meta)
+            self._save_jobs_unlocked(items)
 
     def reconcile_orphans(self) -> int:
         """Mark stale `queued`/`running` records whose PIDs no longer exist as `failed`."""
         changed = 0
-        with self._lock:
+        with self._meta_io_lock:
             items = self._load_jobs_unlocked()
+            with self._lock:
+                live = {key for key, job in self._jobs.items() if job.status not in TERMINAL_STATES}
             now_iso = datetime.now().isoformat(timespec="seconds")
             for it in items:
                 jid = str(it.get("id", ""))
                 if it.get("status") not in ("queued", "running"):
                     continue
-                if jid in self._jobs and self._jobs[jid].status not in TERMINAL_STATES:
+                if jid in live:
                     continue
                 pid = it.get("pid")
                 alive = bool(pid) and pos.pid_exists(int(pid))
@@ -551,9 +559,10 @@ class ProcessSupervisor:
             log_path=log_path,
         )
 
-        with self._lock:
+        with self._meta_io_lock:
             self._upsert_job_meta(job.meta_dict())
-            self._jobs[job_id] = job
+            with self._lock:
+                self._jobs[job_id] = job
 
         loop = self._ensure_loop()
         asyncio.run_coroutine_threadsafe(self._run_managed_job(job), loop)
@@ -781,7 +790,7 @@ class ProcessSupervisor:
         with self._lock:
             job = self._jobs.get(job_id)
         if job is None:
-            return self.get_job_detail(job_id)
+            return await asyncio.to_thread(self.get_job_detail, job_id)
 
         if not job.done_event.is_set():
             caller_loop = asyncio.get_running_loop()
@@ -799,7 +808,7 @@ class ProcessSupervisor:
             finally:
                 with job.lock:
                     job.async_waiters = [w for w in job.async_waiters if w[1] is not fut]
-        return job.snapshot_dict()
+        return await asyncio.to_thread(job.snapshot_dict)
 
     def cancel_job(self, job_id: str) -> tuple[bool, str]:
         """Cancel a queued or running job and terminate its entire process tree."""
@@ -829,7 +838,7 @@ class ProcessSupervisor:
             return True, f"Stopped job {job_id} (pid={pid})"
 
         # Fallback for persisted jobs created before restart / outside active map.
-        with self._lock:
+        with self._meta_io_lock:
             items = self._load_jobs_unlocked()
             item = next((i for i in items if i.get("id") == job_id), None)
         if not item:
@@ -840,7 +849,7 @@ class ProcessSupervisor:
         if pid:
             terminate_process_tree(int(pid), grace_seconds=self.grace_seconds)
         now_iso = datetime.now().isoformat(timespec="seconds")
-        with self._lock:
+        with self._meta_io_lock:
             items = self._load_jobs_unlocked()
             for it in items:
                 if it.get("id") == job_id:
@@ -851,15 +860,16 @@ class ProcessSupervisor:
         return True, f"Stopped job {job_id} (pid={pid})"
 
     def list_jobs(self) -> list[dict[str, Any]]:
-        with self._lock:
+        with self._meta_io_lock:
             items = self._load_jobs_unlocked()
             return list(reversed(items))
 
     def get_job_detail(self, job_id: str, tail_lines: int = 80) -> dict[str, Any] | None:
-        with self._lock:
+        with self._meta_io_lock:
             items = self._load_jobs_unlocked()
             persisted = next((i for i in items if i.get("id") == job_id), None)
-            active = self._jobs.get(job_id)
+            with self._lock:
+                active = self._jobs.get(job_id)
 
         base = active.meta_dict() if active is not None else persisted
         if not base:

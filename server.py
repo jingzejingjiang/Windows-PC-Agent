@@ -116,8 +116,14 @@ def write_startup_stage(stage: str) -> None:
     except OSError:
         pass
 
-# Optional shared secret. Leave empty for an open endpoint (Gemini: no auth).
+# The CLI requires a token before binding the HTTP listener.
 MCP_TOKEN = os.environ.get("GEMINI_AGENT_TOKEN", "").strip()
+DEMO_MODE = os.environ.get("PC_AGENT_DEMO") == "1"
+DEMO_TOOLS = frozenset({"list_directory", "read_file", "batch_read"})
+DEMO_INSTRUCTIONS = (
+    "Read-only project. List '.' with list_directory, then use batch_read with "
+    "relative paths for independent file reads. No shell, writes or desktop control."
+)
 
 # Version of the `mcp` package actually in use. This server is written against
 # the FastMCP API of mcp 1.x; mcp 2.x renamed FastMCP -> MCPServer and broke
@@ -163,6 +169,24 @@ def _policy_preflight(name: str, arguments: dict[str, Any]) -> tuple[str, dict[s
     ok_rl, reason_rl = security.check_rate_limit(name)
     if not ok_rl:
         raise ToolError(reason_rl)
+
+    # The demo is an additional ceiling on permissions, even if config changes.
+    # Every nested batch item comes back through this dispatcher.
+    if DEMO_MODE:
+        if name not in DEMO_TOOLS:
+            raise ToolError("ERROR: Tool disabled in the read-only demo.")
+        scope = security.get_access_scope()
+        projects = scope["allowed_projects"]
+        if scope["mode"] != "project" or len(projects) != 1 or not Path(projects[0]).is_absolute():
+            raise ToolError("ERROR: Demo requires exactly one project folder.")
+        if name != "batch_read":
+            root = Path(projects[0])
+            target = root / str(args.get("path") or ".")
+            if not target.is_relative_to(root) or ".." in target.parts:
+                raise ToolError("ERROR: Path outside demo folder.")
+            if pos.IS_WINDOWS and ":" in str(target.relative_to(root)):
+                raise ToolError("ERROR: File streams disabled in the read-only demo.")
+            args["path"] = str(target)
 
     # 2. Per-tool policy (F-201)
     policy = security.effective_policy(name)
@@ -231,11 +255,15 @@ class PolicyFastMCP(FastMCP):
 
     async def list_tools(self):
         tools = list(await super().list_tools())
-        try:
-            ext_tools = await _mcp_bridge.list_external_tools()
-            tools.extend(ext_tools)
-        except Exception:
-            pass
+        if DEMO_MODE:
+            tools = [tool for tool in tools if tool.name in DEMO_TOOLS]
+        else:
+            with contextlib.suppress(Exception):
+                tools.extend(await _mcp_bridge.list_external_tools())
+        return await asyncio.to_thread(self._visible_tools, tools)
+
+    @staticmethod
+    def _visible_tools(tools):
         caps = capabilities.get_platform_capabilities()
         policy_config = cfg.load()
         return [
@@ -247,14 +275,24 @@ class PolicyFastMCP(FastMCP):
 
     async def list_resources(self):
         """List resources, filtered by security policy."""
+        if DEMO_MODE:
+            return []
         resources = await super().list_resources()
         # Filter resources based on read_only and access scope
         allowed = []
         for r in resources:
-            ok, _ = _check_resource_access(str(r.uri))
+            ok, _ = await asyncio.to_thread(_check_resource_access, str(r.uri))
             if ok:
                 allowed.append(r)
         return allowed
+
+    async def list_prompts(self):
+        return [] if DEMO_MODE else await super().list_prompts()
+
+    async def get_prompt(self, name, arguments=None):
+        if DEMO_MODE:
+            raise ValueError("Prompts disabled in the read-only demo.")
+        return await super().get_prompt(name, arguments)
 
     async def call_tool(self, name: str, arguments: dict[str, Any]):
         policy, args = await anyio.to_thread.run_sync(
@@ -296,7 +334,7 @@ class PolicyFastMCP(FastMCP):
             )
 
         # 7. Forward external MCP tools (F-603)
-        if _mcp_bridge.parse_external_tool_name(name) is not None:
+        if "__" in name and await asyncio.to_thread(_mcp_bridge.parse_external_tool_name, name) is not None:
             try:
                 return await _mcp_bridge.call_external_tool(name, args)
             except Exception as exc:
@@ -332,13 +370,15 @@ KEEP_ALIVE_TIMEOUT = max(15, int(_SRV_CFG.get("keep_alive_timeout", 120) or 120)
 
 mcp = PolicyFastMCP(
     name=SERVER_NAME,
-    instructions=agent_brain.build_mcp_instructions(),
+    instructions=DEMO_INSTRUCTIONS if DEMO_MODE else agent_brain.build_mcp_instructions(),
     host=HOST,
     port=PORT,
     streamable_http_path="/mcp",
     sse_path="/sse",
     message_path="/messages/",
     stateless_http=STATELESS_HTTP,
+    # Quick Tunnels cannot stream SSE. Use regular JSON replies on POST /mcp.
+    json_response=os.environ.get("PC_AGENT_QUICK_TUNNEL") == "1",
     session_idle_timeout=SESSION_IDLE_TIMEOUT,
     # Cloudflare proxies rewrite Host to <random>.trycloudflare.com.
     # DNS-rebinding protection would reject those with HTTP 421.
@@ -739,6 +779,19 @@ def write_file(
     return f"OK: {'appended to' if append else 'wrote'} {p} ({len(content)} chars, {written_bytes} bytes)"
 
 
+def _demo_entries(root: Path, recursive: bool, pattern: str):
+    # Never follow a link or Windows junction while walking a shared folder.
+    pending = [root]
+    while pending:
+        for item in pending.pop().iterdir():
+            if security._is_reparse_point(item.lstat()):
+                continue
+            if recursive and item.is_dir():
+                pending.append(item)
+            if item.match(pattern):
+                yield item
+
+
 @mcp.tool(annotations=RO, structured_output=False)
 def list_directory(path: str, recursive: bool = False, pattern: str = "*", limit: int = 500) -> str:
     """List files and folders in a directory.
@@ -746,35 +799,28 @@ def list_directory(path: str, recursive: bool = False, pattern: str = "*", limit
     Args:
         path: Directory to list.
         recursive: Walk sub-directories too.
-        pattern: Glob filter such as "*.txt" or "*".
+        pattern: Filename glob such as "*.txt" or "*". Use path to choose the folder.
         limit: Maximum entries to return.
     """
+    if pattern in ("", ".", "..") or any(ch in pattern for ch in "/\\:"):
+        return "ERROR: pattern must be a filename filter, without a directory or drive."
     root = Path(path).expanduser()
     if not root.is_dir():
         return f"ERROR: not a directory: {root}"
     limit = max(1, min(int(limit), 5000))
     entries: list[str] = []
     try:
-        if recursive:
-            for item in heapq.nsmallest(limit, root.rglob(pattern)):
-                try:
-                    rel = item.relative_to(root)
-                except ValueError:
-                    rel = item
-                kind = "D" if item.is_dir() else "F"
-                size = "" if item.is_dir() else f"  {item.stat().st_size}B"
-                entries.append(f"[{kind}] {rel}{size}")
-                if len(entries) >= limit:
-                    entries.append("... [truncated]")
-                    break
+        if DEMO_MODE:
+            items = _demo_entries(root, recursive, pattern)
         else:
-            for item in heapq.nsmallest(limit, root.glob(pattern)):
-                kind = "D" if item.is_dir() else "F"
-                size = "" if item.is_dir() else f"  {item.stat().st_size}B"
-                entries.append(f"[{kind}] {item.name}{size}")
-                if len(entries) >= limit:
-                    entries.append("... [truncated]")
-                    break
+            items = root.rglob(pattern) if recursive else root.glob(pattern)
+        for item in heapq.nsmallest(limit, items):
+            kind = "D" if item.is_dir() else "F"
+            size = "" if kind == "D" else f"  {item.stat().st_size}B"
+            entries.append(f"[{kind}] {item.relative_to(root)}{size}")
+            if len(entries) >= limit:
+                entries.append("... [truncated]")
+                break
     except Exception as exc:
         return f"ERROR: {exc}"
     if not entries:
@@ -1277,6 +1323,8 @@ def _check_resource_access(resource_uri: str, tool_name: str = "resource") -> tu
     Check if access to a resource is allowed under current security policy.
     Returns (allowed, error_message).
     """
+    if DEMO_MODE:
+        return False, "ERROR: Resources disabled in the read-only demo."
     # Check active security policy
     c = cfg.load()
     active_profile = str(c.get("security", {}).get("active_profile", "") or "")
@@ -1453,7 +1501,7 @@ class BearerTokenMiddleware:
             return
 
         # The health endpoint stays open so monitoring can always reach it.
-        # It exposes no data beyond tool count and auth mode.
+        # The health handler limits unauthenticated replies to the status field.
         if scope.get("path", "").rstrip("/") in ("/health", ""):
             await self.app(scope, receive, send)
             return
@@ -1554,7 +1602,13 @@ class MCPRequestObservabilityMiddleware:
                 ms = int(round((time.monotonic() - started) * 1000))
                 stamp = datetime.now().isoformat(timespec="seconds")
                 line = f"[{stamp}] [http] {method} {redacted_path} -> {status_code} ({ms}ms, sid={sid_flag}, proto={proto})"
-                self._log_fn(security.sanitize_output(line))
+                # Preserve completion logging on disconnect while isolating disk
+                # and redaction work from other requests on this event loop.
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(self._emit_redacted, line)
+
+    def _emit_redacted(self, line: str) -> None:
+        self._log_fn(security.sanitize_output(line))
 
 
 def graceful_stop_sentinel_path(pid: int | None = None, logs_dir: Path | None = None) -> Path:
@@ -1649,6 +1703,8 @@ def run_with_graceful_sentinel(
 
 
 def _compute_health_snapshot() -> dict[str, Any]:
+    if DEMO_MODE:
+        return {"status": "ok"}
     caps = capabilities.get_platform_capabilities()
     try:
         active_jobs = sum(
@@ -1722,10 +1778,9 @@ def build_app() -> Starlette:
         async with http_app.router.lifespan_context(app_), _mcp_bridge.http_pool():
             # Warm the external MCP tool cache in the background so the first
             # tools/list after a restart does not block on slow remote servers.
-            try:
-                asyncio.create_task(_mcp_bridge.list_external_tools(force_refresh=True))
-            except Exception:
-                pass
+            if not DEMO_MODE:
+                with contextlib.suppress(Exception):
+                    asyncio.create_task(_mcp_bridge.list_external_tools(force_refresh=True))
             try:
                 yield
             finally:
@@ -1740,7 +1795,25 @@ def build_app() -> Starlette:
     return app
 
 
+def _normalize_http_thread_priority() -> None:
+    """Prevent CPU starvation of the HTTP loop under a BelowNormal launcher."""
+    if not pos.IS_WINDOWS:
+        return
+    try:
+        kernel = ctypes.WinDLL("kernel32")
+        process, thread = ctypes.c_void_p(-1), ctypes.c_void_p(-2)
+        # Lift this thread from base 6 to 8 only. Worker threads and child
+        # processes retain the launcher's background scheduling policy.
+        if (kernel.GetPriorityClass(process) == subprocess.BELOW_NORMAL_PRIORITY_CLASS
+                and kernel.GetThreadPriority(thread) == 0):
+            if not kernel.SetThreadPriority(thread, 2):
+                print("[startup] keeping inherited HTTP thread priority", file=sys.stderr)
+    except (OSError, AttributeError):
+        pass
+
+
 if __name__ == "__main__":
+    _normalize_http_thread_priority()
     write_startup_stage("bootstrap")
     if len(MCP_TOKEN) < 32 or not MCP_TOKEN.isascii():
         raise SystemExit("MCP token required. Use the setup and start scripts.")

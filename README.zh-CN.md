@@ -2,6 +2,10 @@
 
 这是基于 [AmajinXLab 的 Gemini PC Agent](https://github.com/AmajinXLab/gemini-pc-agent) 维护的独立版本，保留原 MIT 许可。适合用可信 MCP 客户端读取本机项目、查看后台任务，并按需启用桌面操作。
 
+## 网页端只读演示
+
+安装 Python 3.12（含 Tk）与 cloudflared 后，双击 [Quick-Tunnel.cmd](Quick-Tunnel.cmd)，选择 [demo-orders](demo-orders) 并确认。用兼容的 MCP 客户端分别填写临时地址和 Bearer 令牌，即可试读三份示例 CSV。关闭演示窗口即停止。详见[一键接入、Gemini 适用条件和 Agent 配置](AGENT-README.md)。
+
 ## 在 Windows 上运行
 
 使用普通用户账户和 Python 3.12。先检查脚本内容，再从 PowerShell 进入项目目录执行。
@@ -27,3 +31,11 @@
 按行读取较大的 UTF-8 文件时，Windows 可按需调用 Go 程序。没有安装 Go 也能使用 Python 读取。源码编译方法和调用示例见 [README](README.md)。
 
 后台管理程序会尝试恢复退出的服务。重启可能中断任务，重新连接后先检查任务状态，避免重复执行写操作。当前公开版本不包含任何个人隧道、第三方服务账号或机器专属配置。
+
+## 本机并发和恢复
+
+[复现三份 CSV 的生成过程](examples/orders/README.md)。这个示例使用独立的本地服务和预先审阅的脚本。临时隧道只读，不运行脚本。
+
+HTTP 主循环把请求日志脱敏、文件写入、任务快照和外部工具配置读取交给工作线程。Windows 在低于正常优先级的进程中只恢复 HTTP 主线程的正常调度优先级。任务历史单独加锁，减少磁盘操作期间的等待。
+
+常规模式的监护进程会尝试拉起退出的服务。客户端需要重新握手，并确认上一次操作的结果。请勿自动重试写入或命令。临时演示会随窗口关闭，地址不会保留。

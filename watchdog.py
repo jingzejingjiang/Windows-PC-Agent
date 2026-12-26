@@ -78,7 +78,10 @@ SERVER_MEMORY_LIMIT_MB = int(os.environ.get("GPA_SERVER_MEM_MB", "512") or 0)
 WATCHDOG_MEMORY_LIMIT_MB = int(os.environ.get("GPA_WATCHDOG_MEM_MB", "512") or 0)
 
 TAILSCALE_FALLBACKS = (r"C:\Program Files\Tailscale\tailscale.exe",)
-CLOUDFLARED_FALLBACKS = (r"C:\Program Files (x86)\cloudflared\cloudflared.exe",)
+CLOUDFLARED_FALLBACKS = (
+    r"C:\Program Files (x86)\cloudflared\cloudflared.exe",
+    r"C:\Program Files\cloudflared\cloudflared.exe",
+)
 
 # Set from runtime.json at startup.
 PORT = DEFAULT_PORT
@@ -821,6 +824,8 @@ def spawn_server(port: int) -> subprocess.Popen:
     # Without this a force-killed instance loses its buffered traceback, leaving the
     # outage window blank in server.err.log (seen 2026-12-16 00:34-00:51).
     env["PYTHONUNBUFFERED"] = "1"
+    if read_runtime().get("mode") == "cloudflare":
+        env["PC_AGENT_QUICK_TUNNEL"] = "1"
     kwargs["env"] = env
     proc = subprocess.Popen(
         [python, str(BASE / "server.py"), str(port)],
@@ -902,7 +907,7 @@ def spawn_tunnel(
         "tunnel",
         "--no-autoupdate",
         "--url",
-        f"http://localhost:{port}",
+        f"http://127.0.0.1:{port}",
     ]
     log(f"starting cloudflared quick tunnel -> {cmd[-1]}")
 
@@ -913,6 +918,7 @@ def spawn_tunnel(
         cwd=str(BASE),
         stdout=out,
         stderr=err,
+        env=pos.filter_subprocess_env(),
         **pos.subprocess_popen_kwargs(detached=False, no_window=True),
     )
 

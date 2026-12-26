@@ -110,7 +110,11 @@ if ($AdminEnabled -and ($AdminPort -eq $Port)) {
 $PythonwExe = Join-Path (Split-Path -Parent $PythonExe) "pythonw.exe"
 if (-not (Test-Path $PythonwExe)) { $PythonwExe = $PythonExe }
 $TailscaleExe = "C:\Program Files\Tailscale\tailscale.exe"
-$CloudflaredExe = "C:\Program Files (x86)\cloudflared\cloudflared.exe"
+$CloudflaredExe = (Get-Command cloudflared.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $CloudflaredExe) {
+    $CloudflaredExe = @("C:\Program Files (x86)\cloudflared\cloudflared.exe", "C:\Program Files\cloudflared\cloudflared.exe") |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+}
 
 
 function Get-PublicUrl {
@@ -315,7 +319,7 @@ function Stop-Agent {
         Write-Error "stop NOT performed: another run holds logs\start.lock ($script:StartLockError)"
         exit 2
     }
-    Stop-ProcessesGracefully -IncludeTunnel:($Mode -eq "cloudflare") -VerboseOutput
+    Stop-ProcessesGracefully -IncludeTunnel -VerboseOutput
     Exit-StartLock
 
     if ($Mode -eq "tailscale" -and (Test-Path $TailscaleExe) -and $PythonExe) {
@@ -508,8 +512,8 @@ if ($Mode -eq "tailscale") {
     }
 }
 elseif ($Mode -eq "cloudflare") {
-    if (-not (Test-Path $CloudflaredExe)) {
-        Write-Error "cloudflared not found at $CloudflaredExe"
+    if (-not $CloudflaredExe) {
+        Write-Error "cloudflared.exe not found in PATH or Program Files."
         exit 1
     }
     # Quick tunnel: the watchdog keeps it alive; the URL is read from its log.
@@ -542,9 +546,8 @@ if (Test-Path $VenvPython) {
 }
 
 # Stop previous instance ONLY after preflight & Tailscale checks succeed.
-# Only tear down the agent's own quick tunnel in cloudflare mode; named tunnels
-# are managed externally (companion + start-tunnel.ps1) and must survive a
-# server restart, otherwise the public entry goes dark.
+# Stop this watchdog's own Quick Tunnel even when switching back to local-only.
+# Externally managed named tunnels do not belong to the watchdog.
 # --- destructive phase: single-instance gate ---------------------------------
 # Two concurrent runs would each stop the other's freshly spawned watchdog and
 # leave orphan children holding the port; gate from here through the spawn.
@@ -553,7 +556,15 @@ if (-not (Enter-StartLock)) {
     exit 3
 }
 
-Stop-ProcessesGracefully -IncludeTunnel:($Mode -eq "cloudflare")
+Stop-ProcessesGracefully -IncludeTunnel
+if ($Mode -eq "cloudflare") {
+    # Only inspect bytes appended during this launch. Preserve old logs.
+    $tunnelOffsets = @{}
+    foreach ($logName in @("tunnel.log", "tunnel.err.log")) {
+        $logPath = Join-Path $Logs $logName
+        $tunnelOffsets[$logPath] = [long](Get-Item -LiteralPath $logPath -ErrorAction SilentlyContinue).Length
+    }
+}
 
 # --- watchdog ----------------------------------------------------------------
 # Spawned via WMI so it is NOT tied to this script's job object and survives
@@ -668,14 +679,24 @@ if ($Mode -eq "cloudflare") {
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 1
         $content = @()
-        foreach ($f in @((Join-Path $Logs "tunnel.log"), (Join-Path $Logs "tunnel.err.log"))) {
-            if (Test-Path $f) { $content += Get-Content $f -ErrorAction SilentlyContinue }
+        foreach ($f in $tunnelOffsets.Keys) {
+            if (-not (Test-Path -LiteralPath $f)) { continue }
+            $reader = $null
+            try {
+                $reader = [IO.StreamReader]::new([IO.File]::Open($f, 'Open', 'Read', 'ReadWrite'))
+                $reader.BaseStream.Position = $tunnelOffsets[$f]
+                $content += $reader.ReadToEnd().Split([char]10)
+            } catch { continue } finally { if ($reader) { $reader.Dispose() } }
         }
         $match = $content | Select-String -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -Last 1
         if ($match) {
             $publicUrl = ([regex]::Match($match.Line, 'https://[a-z0-9-]+\.trycloudflare\.com')).Value
             break
         }
+    }
+    if (-not $publicUrl) {
+        Write-Error "Quick Tunnel address unavailable. Run .\start.ps1 -Stop to stop the background agent."
+        exit 1
     }
 }
 

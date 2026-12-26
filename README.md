@@ -2,9 +2,17 @@
 
 A local MCP server for Windows with a browser-based dashboard. Read a group of files in one request, inspect background jobs, or enable desktop tools for a trusted client. The server and dashboard start on loopback. No tunnel is enabled by default.
 
-[中文使用说明](README.zh-CN.md) · [Security model](SECURITY.md) · [MIT license](LICENSE)
+[中文使用说明](README.zh-CN.md) · [一键演示与 Agent 配置](AGENT-README.md) · [Security model](SECURITY.md) · [MIT license](LICENSE)
 
 This independent distribution builds on [Gemini PC Agent by AmajinXLab](https://github.com/AmajinXLab/gemini-pc-agent/tree/335405f1de34a9959ae267096bbbaa56180b2fa6). It retains the upstream license and Python MCP interface. It adds bounded job history, batched reads, an optional Go file reader, and changes to startup, recovery and local HTTP connection reuse.
+
+## Try the read-only web demo
+
+On Windows, install Python 3.12 with Tk and [cloudflared](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). Double-click [Quick-Tunnel.cmd](Quick-Tunnel.cmd), choose [demo-orders](demo-orders) and confirm temporary Internet access. The launcher prepares the local Python environment and starts a separate, read-only server. It never shares the existing dashboard or project configuration.
+
+Use a trusted remote MCP client with Streamable HTTP and Bearer authentication. Enter the displayed HTTPS endpoint and temporary credential in separate fields. Ask for one `batch_read` of the three sample CSVs. Expect 1,280 orders worth CNY 86,420, three products missing images and seven needing restock. Close the demo window to stop both processes. The address and token change each run. See the [agent setup guide](AGENT-README.md) for client requirements, including Gemini limitations.
+
+To reproduce the three reports with synthetic inputs, see the [local concurrency example](examples/orders/README.md). It runs only on loopback and uses reviewed scripts. The read-only tunnel cannot run commands.
 
 ## Start on Windows
 
@@ -51,6 +59,7 @@ The other supported operations are `list_jobs` and `get_job_output`. No writes, 
 
 ## Resource use and recovery
 
+- Request logging, redaction, job snapshots and external tool configuration reads run off the HTTP event loop. On Windows, a below-normal process restores normal scheduling for the HTTP thread only. Job metadata writes use a separate lock.
 - The supervisor retains the 50 most recently completed jobs in memory by default. Active jobs are tracked separately. Files on disk have their own retention policy.
 - The text cache has a 4 MiB string budget. Prefix reads read only the requested portion. Line ranges count through the end of the file to preserve line totals.
 - The optional Go helper runs only for large UTF-8 line ranges on Windows. The parent opens the file and passes it through standard input. The helper has no network listener. Python handles unsupported inputs and installations without the helper.
@@ -75,6 +84,7 @@ Run the following checks from a fresh checkout. Some integration tests start tem
 .\.venv\Scripts\python.exe tests\test_completed_jobs.py
 .\.venv\Scripts\python.exe tests\test_phase0_security.py
 .\.venv\Scripts\python.exe tests\test_restart_resilience.py
+.\.venv\Scripts\python.exe tests\test_quick_tunnel.py
 ```
 
 Windows is the primary tested environment. The upstream Linux scripts are included for compatibility. Linux desktop control, third-party tunnel provisioning and long-duration failover need independent validation.

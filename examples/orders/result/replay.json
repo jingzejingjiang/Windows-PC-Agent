@@ -1,0 +1,158 @@
+[
+  {
+    "utc": "2026-12-26T22:20:00+08:00",
+    "synthetic": true,
+    "source_sha256": "1b76f3310b4020ab02d37c60daf7f405bb2f0eb765aac1fbc2d094605b753c22",
+    "transport": "loopback MCP Streamable HTTP",
+    "unauthenticated": 401,
+    "protocol": "2025-06-18",
+    "initialized": 202,
+    "tool": "run_command",
+    "calls": [
+      {
+        "task": "orders",
+        "csv": "订单汇总.csv",
+        "metrics": {
+          "orders": 1280,
+          "cny": 86420
+        },
+        "exit": 0,
+        "sent_ms": 0.0,
+        "start_ms": 212.369,
+        "end_ms": 264.896,
+        "received_ms": 308.561
+      },
+      {
+        "task": "images",
+        "csv": "缺图清单.csv",
+        "metrics": {
+          "missing": 3
+        },
+        "exit": 0,
+        "sent_ms": 0.298,
+        "start_ms": 212.583,
+        "end_ms": 306.776,
+        "received_ms": 324.278
+      },
+      {
+        "task": "stock",
+        "csv": "补货清单.csv",
+        "metrics": {
+          "low": 7
+        },
+        "exit": 0,
+        "sent_ms": 0.517,
+        "start_ms": 212.723,
+        "end_ms": 254.462,
+        "received_ms": 266.569
+      }
+    ],
+    "overlap_ms": 41.739,
+    "wall_ms": 324.278,
+    "server_exit": 0
+  },
+  {
+    "utc": "2026-12-26T22:20:02+08:00",
+    "synthetic": true,
+    "source_sha256": "1b76f3310b4020ab02d37c60daf7f405bb2f0eb765aac1fbc2d094605b753c22",
+    "transport": "loopback MCP Streamable HTTP",
+    "unauthenticated": 401,
+    "protocol": "2025-06-18",
+    "initialized": 202,
+    "tool": "run_command",
+    "calls": [
+      {
+        "task": "orders",
+        "csv": "订单汇总.csv",
+        "metrics": {
+          "orders": 1280,
+          "cny": 86420
+        },
+        "exit": 0,
+        "sent_ms": 0.0,
+        "start_ms": 606.691,
+        "end_ms": 658.834,
+        "received_ms": 672.122
+      },
+      {
+        "task": "images",
+        "csv": "缺图清单.csv",
+        "metrics": {
+          "missing": 3
+        },
+        "exit": 0,
+        "sent_ms": 0.216,
+        "start_ms": 486.777,
+        "end_ms": 548.433,
+        "received_ms": 561.641
+      },
+      {
+        "task": "stock",
+        "csv": "补货清单.csv",
+        "metrics": {
+          "low": 7
+        },
+        "exit": 0,
+        "sent_ms": 0.389,
+        "start_ms": 486.914,
+        "end_ms": 528.581,
+        "received_ms": 539.19
+      }
+    ],
+    "overlap_ms": 0,
+    "wall_ms": 672.122,
+    "server_exit": 0
+  },
+  {
+    "utc": "2026-12-26T22:20:05+08:00",
+    "synthetic": true,
+    "source_sha256": "1b76f3310b4020ab02d37c60daf7f405bb2f0eb765aac1fbc2d094605b753c22",
+    "transport": "loopback MCP Streamable HTTP",
+    "unauthenticated": 401,
+    "protocol": "2025-06-18",
+    "initialized": 202,
+    "tool": "run_command",
+    "calls": [
+      {
+        "task": "orders",
+        "csv": "订单汇总.csv",
+        "metrics": {
+          "orders": 1280,
+          "cny": 86420
+        },
+        "exit": 0,
+        "sent_ms": 0.0,
+        "start_ms": 301.417,
+        "end_ms": 369.714,
+        "received_ms": 388.399
+      },
+      {
+        "task": "images",
+        "csv": "缺图清单.csv",
+        "metrics": {
+          "missing": 3
+        },
+        "exit": 0,
+        "sent_ms": 0.201,
+        "start_ms": 303.938,
+        "end_ms": 388.752,
+        "received_ms": 407.722
+      },
+      {
+        "task": "stock",
+        "csv": "补货清单.csv",
+        "metrics": {
+          "low": 7
+        },
+        "exit": 0,
+        "sent_ms": 0.398,
+        "start_ms": 305.125,
+        "end_ms": 367.9,
+        "received_ms": 383.767
+      }
+    ],
+    "overlap_ms": 62.775,
+    "wall_ms": 407.722,
+    "server_exit": 0
+  }
+]

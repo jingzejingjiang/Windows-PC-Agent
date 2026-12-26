@@ -249,7 +249,9 @@ def build_shell_argv(command: str, shell: str | None = None) -> tuple[list[str],
     req = (shell or "").strip().lower()
     if IS_WINDOWS:
         if req == "cmd":
-            return ["cmd.exe", "/c", command], "cmd"
+            # Skip registry AutoRun scripts that can contend for files when
+            # independent jobs start together. Matches PowerShell -NoProfile.
+            return ["cmd.exe", "/d", "/c", command], "cmd"
         return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], "powershell"
 
     if req == "sh":
