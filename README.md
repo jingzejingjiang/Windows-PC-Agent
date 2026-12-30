@@ -40,6 +40,12 @@ The public health response contains only the status. The dashboard stays on loop
 
 Optional browser tools need a compatible browser. The agent tries installed Chrome first. If needed, install the matching Chromium build with `.\.venv\Scripts\python.exe -m playwright install chromium` before enabling browser tools.
 
+## Routing and multi-slot failover (Gemini Web)
+
+When delegating tasks from Gemini Web with custom MCP apps attached, start the task prompt literally with `@WindowsPCAgent` so the platform attaches the connector reliably to the session. When multiple connector slots are configured pointing to this agent, fail over autonomously across `@WindowsPCAgent2`–`@WindowsPCAgent5` before reporting a channel failure.
+
+*Updated via WindowsPCAgent & Gemini Web.*
+
 ## Read several items at once
 
 Pass the following arguments to `batch_read` after replacing the example paths with files in your allowed project.
