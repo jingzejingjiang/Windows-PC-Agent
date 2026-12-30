@@ -23,11 +23,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Determine release label
         id: meta
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          $raw = "${{ github.event.inputs.version }}"
+          $raw = $env:INPUT_VERSION
           if ([string]::IsNullOrWhiteSpace($raw)) {
             if ($env:GITHUB_REF_TYPE -eq "tag") {
               $raw = $env:GITHUB_REF_NAME
@@ -37,55 +44,77 @@ jobs:
               $raw = "v$verFile-$shortSha"
             }
           }
-          $safe = ($raw -replace '[^A-Za-z0-9._-]', '-')
+          $safe = ($raw -replace '[^A-Za-z0-9._-]', '-').Trim('.-')
+          if ([string]::IsNullOrWhiteSpace($safe)) {
+            $safe = "release"
+          }
           "label=$safe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "archive_name=Windows-PC-Agent-$safe.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Build clean release zip and SHA256
         shell: pwsh
+        env:
+          OUT_DIR: ${{ runner.temp }}/release
+          ARCHIVE_NAME: ${{ steps.meta.outputs.archive_name }}
         run: |
           $ErrorActionPreference = "Stop"
-          $archiveName = "${{ steps.meta.outputs.archive_name }}"
-          $distDir = Join-Path $env:RUNNER_TEMP "release"
-          $stageDir = Join-Path $env:RUNNER_TEMP "stage\Windows-PC-Agent"
-          New-Item -ItemType Directory -Force -Path $distDir, $stageDir | Out-Null
+          @'
+          import fnmatch
+          import hashlib
+          import os
+          import pathlib
+          import zipfile
 
-          $excludeDirs = @(
-            ".git", ".secrets", ".venv", "__pycache__", "node_modules",
-            "logs", "shots", "approvals", "undo", "exports",
-            "graphify-out", ".pytest_cache", ".ruff_cache", ".vscode", ".idea"
-          )
-          $excludeFiles = @(
-            "secret-token.txt", "admin-token.txt", "admin-totp.txt",
-            "config.json", "mcp_servers.json", "public-url.txt",
-            "cfsm-reporter.json", ".env", "*.env", "*.log", "*.tmp",
-            "*.bak*", "*.key", "*.pem", "*.pfx", "*.zip", "*.local.json",
-            "*.pyc", "*.pyo", "*.pyd"
-          )
+          root = pathlib.Path(".").resolve()
+          out_dir = pathlib.Path(os.environ["OUT_DIR"]).resolve()
+          out_dir.mkdir(parents=True, exist_ok=True)
 
-          $robocopyArgs = @(
-            ".", $stageDir, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS",
-            "/XD"
-          ) + $excludeDirs + @("/XF") + $excludeFiles
+          archive_name = os.environ["ARCHIVE_NAME"]
+          zip_path = out_dir / archive_name
 
-          & robocopy @robocopyArgs | Out-Null
-          if ($LASTEXITCODE -ge 8) {
-            throw "robocopy failed with exit code $LASTEXITCODE"
+          exclude_dirs = {
+              ".git", ".secrets", ".venv", "__pycache__", "node_modules",
+              "logs", "shots", "approvals", "undo", "exports",
+              "graphify-out", ".pytest_cache", ".ruff_cache", ".vscode", ".idea",
           }
+          exclude_file_patterns = (
+              "secret-token.txt", "admin-token.txt", "admin-totp.txt",
+              "config.json", "mcp_servers.json", "public-url.txt",
+              "cfsm-reporter.json", ".env", "*.env", "*.log", "*.tmp",
+              "*.bak*", "*.key", "*.pem", "*.pfx", "*.zip", "*.local.json",
+              "*.pyc", "*.pyo", "*.pyd",
+          )
 
-          $zipPath = Join-Path $distDir $archiveName
-          Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
-          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $archiveName" | Out-File -FilePath "$zipPath.sha256" -Encoding ascii
+          count = 0
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for dirpath, dirnames, filenames in os.walk(root):
+                  dirnames[:] = sorted(d for d in dirnames if d not in exclude_dirs)
+                  for fname in sorted(filenames):
+                      if any(fnmatch.fnmatch(fname.lower(), pat.lower()) for pat in exclude_file_patterns):
+                          continue
+                      fpath = pathlib.Path(dirpath) / fname
+                      rel = fpath.relative_to(root).as_posix()
+                      zf.write(fpath, arcname=f"Windows-PC-Agent/{rel}")
+                      count += 1
 
-          Write-Host "Built $archiveName ($hash)"
-          Get-ChildItem $distDir | Format-Table Name, Length
+          h = hashlib.sha256()
+          with zip_path.open("rb") as f:
+              for chunk in iter(lambda: f.read(65536), b""):
+                  h.update(chunk)
+          digest = h.hexdigest()
+          (out_dir / f"{archive_name}.sha256").write_text(f"{digest}  {archive_name}\n", encoding="ascii")
+
+          print(f"Built {archive_name} ({count} files, {zip_path.stat().st_size} bytes, sha256={digest})")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) {
+            throw "Packaging failed with exit code $LASTEXITCODE"
+          }
 
       - name: Upload release zip artifact
         uses: actions/upload-artifact@v4
         with:
           name: Windows-PC-Agent-${{ steps.meta.outputs.label }}
-          path: ${{ runner.temp }}\release\Windows-PC-Agent-*
+          path: ${{ runner.temp }}/release/Windows-PC-Agent-*
           retention-days: 30
           if-no-files-found: error
 
@@ -95,5 +124,5 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            ${{ runner.temp }}\release\*.zip
-            ${{ runner.temp }}\release\*.sha256
+            ${{ runner.temp }}/release/*.zip
+            ${{ runner.temp }}/release/*.sha256

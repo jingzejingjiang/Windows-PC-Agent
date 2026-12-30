@@ -50,50 +50,69 @@ jobs:
 
       - name: Package clean CI zip archive
         shell: pwsh
+        env:
+          OUT_DIR: ${{ runner.temp }}/dist
+          SHORT_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = "Stop"
-          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
-          $archiveName = "Windows-PC-Agent-ci-$shortSha.zip"
-          $distDir = Join-Path $env:RUNNER_TEMP "dist"
-          $stageDir = Join-Path $env:RUNNER_TEMP "stage\Windows-PC-Agent"
-          New-Item -ItemType Directory -Force -Path $distDir, $stageDir | Out-Null
+          @'
+          import fnmatch
+          import hashlib
+          import os
+          import pathlib
+          import zipfile
 
-          $excludeDirs = @(
-            ".git", ".secrets", ".venv", "__pycache__", "node_modules",
-            "logs", "shots", "approvals", "undo", "exports",
-            "graphify-out", ".pytest_cache", ".ruff_cache", ".vscode", ".idea"
-          )
-          $excludeFiles = @(
-            "secret-token.txt", "admin-token.txt", "admin-totp.txt",
-            "config.json", "mcp_servers.json", "public-url.txt",
-            "cfsm-reporter.json", ".env", "*.env", "*.log", "*.tmp",
-            "*.bak*", "*.key", "*.pem", "*.pfx", "*.zip", "*.local.json",
-            "*.pyc", "*.pyo", "*.pyd"
-          )
+          root = pathlib.Path(".").resolve()
+          out_dir = pathlib.Path(os.environ["OUT_DIR"]).resolve()
+          out_dir.mkdir(parents=True, exist_ok=True)
 
-          $robocopyArgs = @(
-            ".", $stageDir, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS",
-            "/XD"
-          ) + $excludeDirs + @("/XF") + $excludeFiles
+          short_sha = os.environ["SHORT_SHA"][:7]
+          archive_name = f"Windows-PC-Agent-ci-{short_sha}.zip"
+          zip_path = out_dir / archive_name
 
-          & robocopy @robocopyArgs | Out-Null
-          if ($LASTEXITCODE -ge 8) {
-            throw "robocopy failed with exit code $LASTEXITCODE"
+          exclude_dirs = {
+              ".git", ".secrets", ".venv", "__pycache__", "node_modules",
+              "logs", "shots", "approvals", "undo", "exports",
+              "graphify-out", ".pytest_cache", ".ruff_cache", ".vscode", ".idea",
           }
+          exclude_file_patterns = (
+              "secret-token.txt", "admin-token.txt", "admin-totp.txt",
+              "config.json", "mcp_servers.json", "public-url.txt",
+              "cfsm-reporter.json", ".env", "*.env", "*.log", "*.tmp",
+              "*.bak*", "*.key", "*.pem", "*.pfx", "*.zip", "*.local.json",
+              "*.pyc", "*.pyo", "*.pyd",
+          )
 
-          $zipPath = Join-Path $distDir $archiveName
-          Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
-          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $archiveName" | Out-File -FilePath "$zipPath.sha256" -Encoding ascii
+          count = 0
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for dirpath, dirnames, filenames in os.walk(root):
+                  dirnames[:] = sorted(d for d in dirnames if d not in exclude_dirs)
+                  for fname in sorted(filenames):
+                      if any(fnmatch.fnmatch(fname.lower(), pat.lower()) for pat in exclude_file_patterns):
+                          continue
+                      fpath = pathlib.Path(dirpath) / fname
+                      rel = fpath.relative_to(root).as_posix()
+                      zf.write(fpath, arcname=f"Windows-PC-Agent/{rel}")
+                      count += 1
 
-          Write-Host "Built $archiveName ($hash)"
-          Get-ChildItem $distDir | Format-Table Name, Length
+          h = hashlib.sha256()
+          with zip_path.open("rb") as f:
+              for chunk in iter(lambda: f.read(65536), b""):
+                  h.update(chunk)
+          digest = h.hexdigest()
+          (out_dir / f"{archive_name}.sha256").write_text(f"{digest}  {archive_name}\n", encoding="ascii")
+
+          print(f"Built {archive_name} ({count} files, {zip_path.stat().st_size} bytes, sha256={digest})")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) {
+            throw "Packaging failed with exit code $LASTEXITCODE"
+          }
 
       - name: Upload CI zip artifact
         uses: actions/upload-artifact@v4
         with:
           name: Windows-PC-Agent-ci-bundle
-          path: ${{ runner.temp }}\dist\Windows-PC-Agent-ci-*
+          path: ${{ runner.temp }}/dist/Windows-PC-Agent-ci-*
           retention-days: 14
           if-no-files-found: error
 
