@@ -18,15 +18,11 @@
 
 示例数据为虚构数据。预期 **1,280 笔，86,420 元，3 款缺图，7 款待补货**。允许的工具只有 `list_directory`、`read_file` 和 `batch_read`。用 `.` 列目录，文件名使用相对路径。批量读取一次最多 32 项，最多同时处理 4 项。客户端决定实际调用方式，工具不会改变模型额度。
 
-## Gemini 网页端
+## 自定义连接器接入说明
 
-按 [Google 的自定义应用说明](https://support.google.com/gemini/answer/17209137)，当前限美国、已满 18 岁、开启历史记录的个人 Google 账号，且仅支持英文。符合条件时从网页的 Settings → Connected Apps → Custom apps 添加 MCP 地址。连接成功后，在输入框键入 `@` 并选中已连接的应用。
+若使用支持自定义 MCP 应用的远程客户端，请先核对认证方式是否支持直接填写 **Bearer 请求头**。若客户端仅支持 OAuth 或不提供 Bearer 凭据栏，请改用支持 Bearer 认证的可信 MCP 客户端，不要关闭鉴权或将令牌当作 OAuth 客户端密钥。
 
-**先核对客户端的认证方式。** Google 的说明没有保证支持直接填写任意 Bearer 请求头。若界面仅支持 OAuth 或没有兼容的凭据栏，请改用支持 Bearer 的可信 MCP 客户端。不要关闭鉴权，也不要把令牌当作 OAuth 客户端密钥。
-
-**路由与故障转移提示：** 委派本机任务时，请以 `@WindowsPCAgent` 开头，确保平台稳定挂载连接器；若同时挂载了多个连接器槽位，请在报告通道故障前自动跨 `@WindowsPCAgent2`–`@WindowsPCAgent5` 依次故障转移。
-
-*Updated via WindowsPCAgent & Gemini Web.*
+**路由与故障转移提示：** 连接多个自定义 MCP 连接器槽位时，请以 `@WindowsPCAgent` 开头指定主槽位；若主槽位不可达，请在报告通道故障前依次尝试 `@WindowsPCAgent2`–`@WindowsPCAgent5`。
 
 ## 交给本地编码助手
 

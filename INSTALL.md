@@ -2,7 +2,7 @@
 
 This guide covers installing **Windows PC Agent** from a release zip archive or Git clone, configuring an MCP client/connector, verifying the local health endpoint, and using `@WindowsPCAgent` multi-slot failover.
 
-[README](README.md) · [中文说明](README.zh-CN.md) · [Quick Tunnel demo](AGENT-README.md) · [Security model](SECURITY.md)
+[README](README.md) · [中文说明](README.zh-CN.md) · [Quick Tunnel demo](AGENT-README.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Security model](SECURITY.md)
 
 ## 1. Prerequisites
 
@@ -77,10 +77,10 @@ Invoke-RestMethod http://127.0.0.1:8767/health
 
 ## 6. Routing Prefix and Multi-Slot Failover (`@WindowsPCAgent` / `@WindowsPCAgent2`–`5`)
 
-When delegating tasks from Gemini Web with custom MCP connectors attached:
+When using a client with multiple custom MCP connector slots pointing to this server:
 
-- **Primary slot:** Start the task prompt literally with `@WindowsPCAgent` so the platform attaches the connector reliably to the session.
-- **Failover slots:** If multiple connector slots are configured pointing to this agent and the primary slot is unreachable, fail over sequentially across `@WindowsPCAgent2`, `@WindowsPCAgent3`, `@WindowsPCAgent4`, and `@WindowsPCAgent5` before reporting a channel failure.
+- **Primary slot:** Start the task prompt with `@WindowsPCAgent` so the client attaches the primary connector consistently.
+- **Failover slots:** If the primary slot is unreachable, fail over sequentially across `@WindowsPCAgent2`, `@WindowsPCAgent3`, `@WindowsPCAgent4`, and `@WindowsPCAgent5` before reporting a channel failure.
 
 ## 7. Security Notes
 
@@ -88,4 +88,4 @@ When delegating tasks from Gemini Web with custom MCP connectors attached:
 - Keep the dashboard (`http://127.0.0.1:8768`) private; do not expose it over a public tunnel.
 - Never store tokens, private keys, or credentials inside screenshots, chat transcripts, or version control.
 
-*Updated via WindowsPCAgent & Gemini Web.*
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for upstream and dependency credits.

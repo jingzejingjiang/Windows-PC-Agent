@@ -1,10 +1,10 @@
 # Windows PC Agent 使用说明
 
-这是基于 [AmajinXLab 的 Gemini PC Agent](https://github.com/AmajinXLab/gemini-pc-agent) 维护的独立版本，保留原 MIT 许可。适合用可信 MCP 客户端读取本机项目、查看后台任务，并按需启用桌面操作。完整发布包下载与连接器配置见 [Agent MCP 安装指南](INSTALL.md)。
+这是基于 [AmajinXLab 的 Gemini PC Agent](https://github.com/AmajinXLab/gemini-pc-agent/tree/335405f1de34a9959ae267096bbbaa56180b2fa6) 维护的独立版本，保留原 MIT 许可，第三方依赖说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。适合用可信 MCP 客户端读取本机项目、查看后台任务，并按需启用桌面操作。完整发布包下载与连接器配置见 [Agent MCP 安装指南](INSTALL.md)。
 
-## 网页端只读演示
+## 临时只读演示
 
-安装 Python 3.12（含 Tk）与 cloudflared 后，双击 [Quick-Tunnel.cmd](Quick-Tunnel.cmd)，选择 [demo-orders](demo-orders) 并确认。用兼容的 MCP 客户端分别填写临时地址和 Bearer 令牌，即可试读三份示例 CSV。关闭演示窗口即停止。详见[一键接入、Gemini 适用条件和 Agent 配置](AGENT-README.md)。
+安装 Python 3.12（含 Tk）与 cloudflared 后，双击 [Quick-Tunnel.cmd](Quick-Tunnel.cmd)，选择 [demo-orders](demo-orders) 并确认。用兼容的 MCP 客户端分别填写临时地址和 Bearer 令牌，即可试读三份示例 CSV。关闭演示窗口即停止。详见[一键接入与 Agent 配置](AGENT-README.md)。
 
 ## 在 Windows 上运行
 
@@ -26,9 +26,9 @@
 
 ## 减少往返次数
 
-多个独立的读取请求可合并到 `batch_read`，一次 1 至 32 项，每批最多同时运行 4 项。返回顺序与请求顺序一致，逐项检查权限、限流、审批和审计。支持读文件、列目录、列任务和查任务输出。查看每项的 `ok`、`error` 和 `truncated`，必要时单独补读。
+多个独立的读取请求可合并到 `batch_read`，一次 1 至 32 项，每批最多同时运行 4 项。返回顺序与请求顺序一致，逐项检查权限、限流、审批和审计。支持读文件、列目录、列任务和查任务输出。查看每项的 `ok`、`error` 和 `truncated`，必要时单独补读。当前 Windows 版本共注册 63 个内置工具（实际可见范围取决于权限和已安装依赖）。
 
-按行读取较大的 UTF-8 文件时，Windows 可按需调用 Go 程序。没有安装 Go 也能使用 Python 读取。源码编译方法和调用示例见 [README](README.md)。
+按行读取较大的 UTF-8 文件时，Windows 可按需调用 Go 程序（仅使用 Go 标准库）。没有安装 Go 也能使用 Python 读取。源码编译方法和调用示例见 [README](README.md)。
 
 后台管理程序会尝试恢复退出的服务。重启可能中断任务，重新连接后先检查任务状态，避免重复执行写操作。当前公开版本不包含任何个人隧道、第三方服务账号或机器专属配置。
 
@@ -40,8 +40,6 @@ HTTP 主循环把请求日志脱敏、文件写入、任务快照和外部工具
 
 常规模式的监护进程会尝试拉起退出的服务。客户端需要重新握手，并确认上一次操作的结果。请勿自动重试写入或命令。临时演示会随窗口关闭，地址不会保留。
 
-## 路由前缀与多槽位故障转移（Gemini 网页端）
+## 连接器路由前缀与多槽位故障转移
 
-在 Gemini 网页端委派任务时，建议让任务提示词以 `@WindowsPCAgent` 开头，以便平台稳定挂载自定义 MCP 连接器。若配置了多个连接器槽位，请在报错前自动按 `@WindowsPCAgent2`–`@WindowsPCAgent5` 顺序尝试故障转移。
-
-*Updated via WindowsPCAgent & Gemini Web.*
+当 MCP 客户端挂载多个自定义连接器槽位时，建议让任务提示词以 `@WindowsPCAgent` 开头，以便稳定绑定主连接器。若主槽位不可达，在报错前按 `@WindowsPCAgent2`–`@WindowsPCAgent5` 顺序依次尝试故障转移。

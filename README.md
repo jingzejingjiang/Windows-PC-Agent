@@ -2,7 +2,7 @@
 
 A local MCP server for Windows with a browser-based dashboard. Read a group of files in one request, inspect background jobs, or enable desktop tools for a trusted client. The server and dashboard start on loopback. No tunnel is enabled by default.
 
-[中文使用说明](README.zh-CN.md) · [Agent MCP 安装指南 / Install guide](INSTALL.md) · [一键演示与 Agent 配置](AGENT-README.md) · [Security model](SECURITY.md) · [MIT license](LICENSE)
+[中文使用说明](README.zh-CN.md) · [Agent MCP 安装指南 / Install guide](INSTALL.md) · [一键演示与 Agent 配置](AGENT-README.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Security model](SECURITY.md) · [MIT license](LICENSE)
 
 This independent distribution builds on [Gemini PC Agent by AmajinXLab](https://github.com/AmajinXLab/gemini-pc-agent/tree/335405f1de34a9959ae267096bbbaa56180b2fa6). It retains the upstream license and Python MCP interface. It adds bounded job history, batched reads, an optional Go file reader, and changes to startup, recovery and local HTTP connection reuse.
 
@@ -40,11 +40,9 @@ The public health response contains only the status. The dashboard stays on loop
 
 Optional browser tools need a compatible browser. The agent tries installed Chrome first. If needed, install the matching Chromium build with `.\.venv\Scripts\python.exe -m playwright install chromium` before enabling browser tools.
 
-## Routing and multi-slot failover (Gemini Web)
+## Connector routing and multi-slot failover
 
-When delegating tasks from Gemini Web with custom MCP apps attached, start the task prompt literally with `@WindowsPCAgent` so the platform attaches the connector reliably to the session. When multiple connector slots are configured pointing to this agent, fail over autonomously across `@WindowsPCAgent2`–`@WindowsPCAgent5` before reporting a channel failure.
-
-*Updated via WindowsPCAgent & Gemini Web.*
+When connecting custom MCP app slots to this server, start task prompts with `@WindowsPCAgent` so the client attaches the primary connector consistently. If multiple connector slots point to this agent, fail over sequentially across `@WindowsPCAgent2`–`@WindowsPCAgent5` before reporting a channel failure.
 
 ## Read several items at once
 
