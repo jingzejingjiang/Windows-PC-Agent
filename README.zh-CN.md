@@ -1,6 +1,6 @@
 # Windows PC Agent 使用说明
 
-这是基于 [AmajinXLab 的 Gemini PC Agent](https://github.com/AmajinXLab/gemini-pc-agent) 维护的独立版本，保留原 MIT 许可。适合用可信 MCP 客户端读取本机项目、查看后台任务，并按需启用桌面操作。
+这是基于 [AmajinXLab 的 Gemini PC Agent](https://github.com/AmajinXLab/gemini-pc-agent) 维护的独立版本，保留原 MIT 许可。适合用可信 MCP 客户端读取本机项目、查看后台任务，并按需启用桌面操作。完整发布包下载与连接器配置见 [Agent MCP 安装指南](INSTALL.md)。
 
 ## 网页端只读演示
 

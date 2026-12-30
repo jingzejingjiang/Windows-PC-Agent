@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-windows:
+    name: Python Checks & Package (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Syntax check (compileall)
+        shell: pwsh
+        run: |
+          python -m compileall -q -x "(\.git|\.venv|__pycache__|node_modules)" .
+
+      - name: Run core verification tests
+        shell: pwsh
+        run: |
+          python tests/test_lean.py
+          python tests/test_completed_jobs.py
+          python tests/test_phase0_security.py
+          python tests/test_restart_resilience.py
+          python tests/test_quick_tunnel.py
+
+      - name: Package clean CI zip archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $archiveName = "Windows-PC-Agent-ci-$shortSha.zip"
+          $distDir = Join-Path $env:RUNNER_TEMP "dist"
+          $stageDir = Join-Path $env:RUNNER_TEMP "stage\Windows-PC-Agent"
+          New-Item -ItemType Directory -Force -Path $distDir, $stageDir | Out-Null
+
+          $excludeDirs = @(
+            ".git", ".secrets", ".venv", "__pycache__", "node_modules",
+            "logs", "shots", "approvals", "undo", "exports",
+            "graphify-out", ".pytest_cache", ".ruff_cache", ".vscode", ".idea"
+          )
+          $excludeFiles = @(
+            "secret-token.txt", "admin-token.txt", "admin-totp.txt",
+            "config.json", "mcp_servers.json", "public-url.txt",
+            "cfsm-reporter.json", ".env", "*.env", "*.log", "*.tmp",
+            "*.bak*", "*.key", "*.pem", "*.pfx", "*.zip", "*.local.json",
+            "*.pyc", "*.pyo", "*.pyd"
+          )
+
+          $robocopyArgs = @(
+            ".", $stageDir, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS",
+            "/XD"
+          ) + $excludeDirs + @("/XF") + $excludeFiles
+
+          & robocopy @robocopyArgs | Out-Null
+          if ($LASTEXITCODE -ge 8) {
+            throw "robocopy failed with exit code $LASTEXITCODE"
+          }
+
+          $zipPath = Join-Path $distDir $archiveName
+          Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $archiveName" | Out-File -FilePath "$zipPath.sha256" -Encoding ascii
+
+          Write-Host "Built $archiveName ($hash)"
+          Get-ChildItem $distDir | Format-Table Name, Length
+
+      - name: Upload CI zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-PC-Agent-ci-bundle
+          path: ${{ runner.temp }}\dist\Windows-PC-Agent-ci-*
+          retention-days: 14
+          if-no-files-found: error
+
+  test-go-helper:
+    name: Optional Go Helper Tests
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Test native line reader
+        shell: pwsh
+        run: go test ./native/lines.go ./native/lines_test.go

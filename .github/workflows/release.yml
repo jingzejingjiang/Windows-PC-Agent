@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional archive label (defaults to tag/branch name or VERSION)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    name: Build Release Archive
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release label
+        id: meta
+        shell: pwsh
+        run: |
+          $raw = "${{ github.event.inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($raw)) {
+            if ($env:GITHUB_REF_TYPE -eq "tag") {
+              $raw = $env:GITHUB_REF_NAME
+            } else {
+              $verFile = (Get-Content -Raw "VERSION").Trim()
+              $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+              $raw = "v$verFile-$shortSha"
+            }
+          }
+          $safe = ($raw -replace '[^A-Za-z0-9._-]', '-')
+          "label=$safe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "archive_name=Windows-PC-Agent-$safe.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build clean release zip and SHA256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archiveName = "${{ steps.meta.outputs.archive_name }}"
+          $distDir = Join-Path $env:RUNNER_TEMP "release"
+          $stageDir = Join-Path $env:RUNNER_TEMP "stage\Windows-PC-Agent"
+          New-Item -ItemType Directory -Force -Path $distDir, $stageDir | Out-Null
+
+          $excludeDirs = @(
+            ".git", ".secrets", ".venv", "__pycache__", "node_modules",
+            "logs", "shots", "approvals", "undo", "exports",
+            "graphify-out", ".pytest_cache", ".ruff_cache", ".vscode", ".idea"
+          )
+          $excludeFiles = @(
+            "secret-token.txt", "admin-token.txt", "admin-totp.txt",
+            "config.json", "mcp_servers.json", "public-url.txt",
+            "cfsm-reporter.json", ".env", "*.env", "*.log", "*.tmp",
+            "*.bak*", "*.key", "*.pem", "*.pfx", "*.zip", "*.local.json",
+            "*.pyc", "*.pyo", "*.pyd"
+          )
+
+          $robocopyArgs = @(
+            ".", $stageDir, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS",
+            "/XD"
+          ) + $excludeDirs + @("/XF") + $excludeFiles
+
+          & robocopy @robocopyArgs | Out-Null
+          if ($LASTEXITCODE -ge 8) {
+            throw "robocopy failed with exit code $LASTEXITCODE"
+          }
+
+          $zipPath = Join-Path $distDir $archiveName
+          Compress-Archive -Path $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $archiveName" | Out-File -FilePath "$zipPath.sha256" -Encoding ascii
+
+          Write-Host "Built $archiveName ($hash)"
+          Get-ChildItem $distDir | Format-Table Name, Length
+
+      - name: Upload release zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-PC-Agent-${{ steps.meta.outputs.label }}
+          path: ${{ runner.temp }}\release\Windows-PC-Agent-*
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            ${{ runner.temp }}\release\*.zip
+            ${{ runner.temp }}\release\*.sha256

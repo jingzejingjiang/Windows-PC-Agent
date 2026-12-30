@@ -1,6 +1,6 @@
 # Windows PC Agent 一键演示
 
-适用于 Windows 10/11 和支持 **远程 MCP、Streamable HTTP、Bearer 令牌** 的可信客户端。整个演示只需一份示例目录，无需 Cloudflare 账号、域名、管理员面板或已有的 Agent 配置。默认运行方式仍是本机访问。只有明确确认后才会创建临时公网入口。
+适用于 Windows 10/11 和支持 **远程 MCP、Streamable HTTP、Bearer 令牌** 的可信客户端。正式发布包下载、校验与 MCP 连接器安装步骤见 [INSTALL.md](INSTALL.md)。整个演示只需一份示例目录，无需 Cloudflare 账号、域名、管理员面板或已有的 Agent 配置。默认运行方式仍是本机访问。只有明确确认后才会创建临时公网入口。
 
 ## 双击启动
 
